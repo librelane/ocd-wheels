@@ -1,0 +1,102 @@
+diff --git a/wheel_build/backend/__init__.py b/wheel_build/backend/__init__.py
+index a0270899..220cbe0b 100644
+--- a/wheel_build/backend/__init__.py
++++ b/wheel_build/backend/__init__.py
+@@ -46,9 +46,10 @@ PLATFORM_TAG = (
+ COMPAT_TAG = f"py3-none-{PLATFORM_TAG}"
+ 
+ # python uses ENTRY_POINTS in metadata to synthesize entries in ./venv/bin
++MODULE_NAME = "magic_vlsi"
+ ENTRY_POINTS = f"""
+ [console_scripts]
+-magic = {PROJECT_NAME}.__main__:launch_magic
++magic = {MODULE_NAME}.__main__:launch_magic
+ """
+ 
+ TCL_URL = "https://github.com/tcltk/tcl/releases/download/core-9-1-0/tcl910-src.zip"
+@@ -147,7 +148,7 @@ def get_metadata_files():
+                 ("Metadata-Version", "2.4"),
+                 ("Name", PROJECT_NAME),
+                 ("Version", PROJECT_VERSION),
+-                ("Summary", "A venerable VLSI layout tool"),
++                ("Summary", "Pre-built binaries for venerable VLSI layout tool"),
+                 ("Description-Content-Type", "text/markdown"),
+                 ("Classifier", "Programming Language :: Python :: 3"),
+                 ("Requires-Python", ">=3.8"),
+@@ -271,21 +272,23 @@ def build_wheel(wheel_dir, config_settings=None, metadata_directory=None):
+                 "--without-opengl",
+                 "--disable-readline",
+             )
+-            print("Detecting X11 headers...", file=sys.stderr)
++            force_disable_graphics = config_settings is not None and config_settings.get("force_disable_graphics", "0") == "1"
+             graphics = False
+-            with subprocess.Popen(
+-                ["./configure", *tcl_opt],
+-                cwd=magic_src_dir,
+-                stdout=subprocess.PIPE,
+-                stderr=subprocess.STDOUT,
+-                encoding="utf8",
+-            ) as p:
+-                for line in p.stdout:
+-                    if line.startswith("checking for X"):
+-                        if "headers" in line:
+-                            graphics = True
+-                        break
+-                p.kill()
++            if not force_disable_graphics:
++                print("Detecting X11 headers...", file=sys.stderr)
++                with subprocess.Popen(
++                    ["./configure", *tcl_opt],
++                    cwd=magic_src_dir,
++                    stdout=subprocess.PIPE,
++                    stderr=subprocess.STDOUT,
++                    encoding="utf8",
++                ) as p:
++                    for line in p.stdout:
++                        if line.startswith("checking for X"):
++                            if "headers" in line:
++                                graphics = False
++                            break
++                    p.kill()
+             if graphics:
+                 print(
+                     "Magic configure detects X11, will compile and use Tk.",
+@@ -295,7 +298,7 @@ def build_wheel(wheel_dir, config_settings=None, metadata_directory=None):
+                     f"--with-tk={d}/lib",
+                     "--without-opengl",
+                 )
+-            else:
++            elif not force_disable_graphics:
+                 print(
+                     "Magic configure does not detect X11, building a batch-only build of Magic.",
+                     file=sys.stderr,
+@@ -320,6 +323,7 @@ def build_wheel(wheel_dir, config_settings=None, metadata_directory=None):
+             for binary_to_patch in (
+                 d / "lib" / "magic" / "tcl" / "magicexec",
+                 d / "lib" / "magic" / "tcl" / "magicdnull",
++                d / "bin" / "tclsh9.1",
+                 d / "bin" / "wish9.1",
+             ):
+                 if not binary_to_patch.exists():
+@@ -355,17 +359,17 @@ def build_wheel(wheel_dir, config_settings=None, metadata_directory=None):
+                 for file in files:
+                     resolved = os.path.join(root, file)
+                     rel = os.path.relpath(resolved, d)
+-                    wheel.write(resolved, f"{PROJECT_NAME}/{rel}")
++                    wheel.write(resolved, f"{MODULE_NAME}/{rel}")
+             for root, _, files in os.walk(d / "lib"):
+                 for file in files:
+                     resolved = os.path.join(root, file)
+                     rel = os.path.relpath(resolved, d)
+-                    wheel.write(resolved, f"{PROJECT_NAME}/{rel}")
++                    wheel.write(resolved, f"{MODULE_NAME}/{rel}")
+ 
+             # copy python files
+             wheel.write(
+-                f"wheel_build/{PROJECT_NAME}/__main__.py",
+-                f"{PROJECT_NAME}/__main__.py",
++                f"wheel_build/{MODULE_NAME}/__main__.py",
++                f"{MODULE_NAME}/__main__.py",
+             )
+ 
+     return wheel_filename

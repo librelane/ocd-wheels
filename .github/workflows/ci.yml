@@ -1,0 +1,148 @@
+# Copyright (c) 2026 Mohamed Gaber
+# SPDX-License-Identifier: BSD-3-Clause
+on:
+  schedule:
+    - cron: "0 0 * * MON"
+  workflow_dispatch:
+    inputs:
+      magic_vlsi_version:
+        default: ''
+      netgen_version:
+        default: ''
+
+concurrency:
+  group: format('branch-{0}', github.ref_name)
+
+jobs:
+  build_wheels:
+    outputs:
+      tag: ${{ steps.metadata.outputs.tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [
+          {
+            name: "lln_netgen",
+            repo: "RTimothyEdwards/netgen",
+            test: "netgen -noconsole -batch puts test_string | grep test_string"
+          },
+          {
+            name: "lln_magic_vlsi",
+            repo: "RTimothyEdwards/magic",
+            test: "echo 'puts test_string' | magic -dnull -noconsole | grep test_string"
+          }
+        ]
+        os: [
+            {
+              family: "linux",
+              runner: "ubuntu-24.04",
+              arch: "x86_64",
+            },
+            {
+              family: "linux",
+              runner: "ubuntu-24.04-arm",
+              arch: "aarch64",
+            },
+            {
+              family: "macos",
+              runner: "macos-26",
+              arch: "arm64",
+            },
+          ]
+    name: ${{ matrix.target.name }} | ${{ matrix.os.runner }} | ${{ matrix.os.arch }}
+    runs-on: ${{ matrix.os.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.8' 
+      - id: metadata
+        name: Get Version
+        run: |
+          latest_version=${{ matrix.target.name == 'lln_magic_vlsi' && github.event.inputs.magic_vlsi_version || matrix.target.name == 'lln_netgen' && github.event.inputs.netgen_version || '' }}
+          if test -z "$latest_version" ; then
+            latest_version=$(gh repo read-file VERSION)
+          fi
+          if ! python3 -m pip install ${{ matrix.target.name }}==$latest_version; then
+            echo "version=$latest_version" | tee -a $GITHUB_OUTPUT
+          else
+            echo "version $latest_version already exists on PyPI. not building."
+          fi
+        env:
+          GH_REPO: ${{ matrix.target.repo }}
+      - if: ${{ steps.metadata.outputs.version != '' }}
+        name: Download Repo
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          repository: ${{ matrix.target.repo }}
+          ref: ${{ steps.metadata.outputs.version }}
+          path: repo
+      - if: ${{ steps.metadata.outputs.version != '' }}
+        name: Fixup build backend
+        run: |
+          if ! test -f repo/wheel_build/backend/__init__.py ; then
+            echo "Version of ${{ matrix.target.repo }} does not support wheel build."
+            exit 1
+          fi
+          if ! grep "MODULE_NAME" repo/wheel_build/backend/__init__.py ; then
+            (cd repo && git apply ../patches/${{ matrix.target.name }}/module_name.patch)
+          fi
+          perl -i -pe 's/long_description = readme.read\(\)/long_description = b"Automatically generated pre-built wheels for librelane. Original Readme follows.\\n\\n---\\n\\n" + readme.read()/' repo/wheel_build/backend/__init__.py
+          perl -i -pe 's/PROJECT_NAME = .+/PROJECT_NAME = "${{ matrix.target.name}}"/' repo/wheel_build/backend/__init__.py
+      - if: ${{ steps.metadata.outputs.version != '' }}
+        name: Build wheels
+        uses: pypa/cibuildwheel@v4.4.0
+        env:
+          CIBW_ARCHS: ${{ matrix.os.arch }}
+          CIBW_BUILD_VERBOSITY: "1"
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
+          CIBW_ENVIRONMENT: ""
+          CIBW_ENVIRONMENT_MACOS: MACOSX_DEPLOYMENT_TARGET=11
+          CIBW_TEST_COMMAND: ${{ matrix.target.test }}
+          CIBW_REPAIR_WHEEL_COMMAND_MACOS: ""
+          CIBW_CONFIG_SETTINGS: force_disable_graphics=1
+        with:
+          output-dir: dist
+          package: repo
+      - if: ${{ steps.metadata.outputs.version != '' }}
+        name: Upload Wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target.name }}-python-wheels-${{ matrix.os.runner }}-${{ matrix.os.arch }}
+          path: ./dist/*
+  upload_magic_wheels:
+    name: Upload Magic Wheels
+    runs-on: ubuntu-24.04
+    environment: pypi-magic-vlsi
+    permissions:
+      id-token: write
+      contents: write
+    needs: build_wheels
+    steps:
+      - name: Download all wheel artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: lln_magic_vlsi-python-wheels-*
+          merge-multiple: true
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1
+  upload_netgen_wheels:
+    name: Upload Netgen Wheels
+    runs-on: ubuntu-24.04
+    environment: pypi-netgen
+    permissions:
+      id-token: write
+      contents: write
+    needs: build_wheels
+    steps:
+      - name: Download all wheel artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: lln_netgen-python-wheels-*
+          merge-multiple: true
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1
