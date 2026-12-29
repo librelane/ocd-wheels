@@ -70,6 +70,7 @@ jobs:
           fi
         env:
           GH_REPO: ${{ matrix.target.repo }}
+          GH_TOKEN: ${{ github.token }}
       - if: ${{ steps.metadata.outputs.version != '' }}
         name: Download Repo
         uses: actions/checkout@v7
